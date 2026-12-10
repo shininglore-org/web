@@ -1,0 +1,235 @@
+# Shining Lore 网页版：一个文件起一整套（浏览器版客户端 + 7 个服务端 + 管理台），不需要别的文件，也不需要 .env。
+#
+#   docker compose up -d          第一次会从 docker.cnb.cool/shininglore-web/poc 拉 11 个镜像（约 300 MB），然后起来
+#
+# **拉取或使用其中的 assets、serverdata 两个镜像（原版客户端素材、服务端初始数据）即表示你承诺自己拥有原版游戏资源包；否则请不要下载。**
+#
+# 起来之后（都只有本机能打开）：
+#   游戏      http://127.0.0.1:18000/      要用新版 Chrome 或 Edge
+#   门户      http://127.0.0.1:18080/      注册账号、看自己的角色、改口令。刚装好时一个账号也没有，先到这里注册
+#   管理台    http://127.0.0.1:18082/      首页是一页纸的玩法说明；开关地图和小游戏、GM、公告、联机都在这里
+#   联机口    18090                        朋友加入你这台主机用的口（加密隧道，要 PIN）。默认也只绑在本机，见下面的 SL_PUBLISH
+#
+# 管理台的用户名和口令：没有设 SL_ADMIN_AUTH 时，用户名是 admin，口令每次启动随机生成，打在日志里——
+#   docker compose logs admin | grep 口令
+# 联机 PIN（6 位数字）：没有设 SL_PIN 时每次启动随机生成，显示在管理台的“联机”页上（日志里也有：docker compose logs admin | grep PIN）。
+#   重启之后口令和 PIN 都会变；想固定就按下面的办法设 SL_ADMIN_AUTH、SL_PIN。
+#
+# 存档在具名卷 slweb_data 里。docker compose down、up -d、docker compose pull 换新版都不会动它；
+# 只有 docker compose down -v 或 docker volume rm 会把它删掉——别顺手加 -v。
+# 备份：docker compose stop && docker compose start admin && docker cp slweb-admin-1:/data ./sl-backup && docker compose start
+# 更新到新版：docker compose pull && docker compose up -d
+# docker compose ps -a 里 init、serverdata、assets 三个容器是 Exited (0)：正常，它们只在启动时跑一下，把初始数据和素材放进卷里。
+#
+# 内存：默认开 4 张地图时整套约 150 MB（x64 实测，不含 docker 自身）；每多开一张地图约 +33 MB，五种小游戏全开约 +70 MB。
+#   1 GB 内存的机器建议同时开的地图不超过 15 张。地图和小游戏在管理台“开关”页里开关。
+#
+# 常用变量（都可以不设；要设就写在本文件旁边的 .env 里，一行一个 名字=值，或者写在命令前面）：
+#   SL_ADMIN_AUTH   管理台的“用户名:口令”，例如 admin:换成你自己的口令
+#   SL_PIN          联机 PIN，固定成 6 位数字
+#   SL_PUBLISH      联机口绑在哪个地址上，默认 127.0.0.1（别的机器连不进来）。要让朋友加入这台主机：设 0.0.0.0，并在防火墙 / 路由器上放行 18090。
+#                   对外只需要、也只应该开放联机口；游戏、门户、管理台三个口不要对外
+#   SL_WEB_HOSTPORT / SL_PORTAL_HOSTPORT / SL_ADMIN_HOSTPORT / SL_TUNNEL_HOSTPORT   四个端口，默认 18000 / 18080 / 18082 / 18090，和别的程序冲突时改
+#   SL_DEFAULT_ON   第一次启动时默认开哪几张地图，默认 "zone101 zone102 zone103 zone201"（只在数据卷还是空的那一次起作用，之后以管理台“开关”页为准）
+#   SL_NET          容器网络的前两段，默认 172.30（网段 172.30.0.0/16），和机器上已有的网段冲突时改
+#   SL_DATA         不设 = 存档放在具名卷里（推荐）。设成一个目录的绝对路径 = 用那个目录当数据目录（比如你自己的原版服务端数据，或者一份备份）
+#   SL_UID / SL_GID 服务端进程的用户，默认 1000；SL_DATA 是宿主机目录时要让这个用户能读写它
+#   SL_REGISTRY / SL_TAG / SL_PULL_POLICY   镜像前缀（默认 docker.cnb.cool/shininglore-web/poc）、标签（默认 latest）、拉取策略（默认 missing）
+#   SL_TZ           时区，默认 CST-8（北京时间；要写成这种 POSIX 形式）
+#
+# 项目主页：https://github.com/shininglore-org/web
+# （本文件由 srv/docker/make-release.sh 从开发用的 compose 文件生成，不要手工改。）
+
+name: slweb
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-env: &env
+  # 配置站：数据目录里 ConfigServerURL.txt / ServerInfoUrl.txt 写的是 http://127.0.0.1:80/config/…，这里改写到 admin 容器提供的配置站
+  SL_HTTP_MAP: "http://127.0.0.1:80/=http://${SL_NET:-172.30}.0.10:8081/,http://127.0.0.1/=http://${SL_NET:-172.30}.0.10:8081/"
+  TZ: "${SL_TZ:-CST-8}"
+  # 详细日志（每次文件、套接字调用一行，量很大）：加一行 SL_LOG: "1"。注意 SL_LOG 只要存在（哪怕是空串）就算打开。
+
+# 所有读写 /data 的服务都要等 serverdata 跑完（数据卷填好、属主改好）才启动
+x-data-ready: &data_ready
+  serverdata: { condition: service_completed_successfully }
+
+x-server: &server
+  restart: unless-stopped
+  pull_policy: ${SL_PULL_POLICY:-missing}     # 本机没有就去镜像仓库拉；要更新到新版用 docker compose pull
+  user: "${SL_UID:-1000}:${SL_GID:-1000}"
+  volumes:
+    - ${SL_DATA:-data}:/data
+  stop_grace_period: 40s
+  logging: *logging
+  environment: *env
+
+services:
+  # ---------- 后端 ----------
+  chardb:                       # 角色库，3000
+    <<: *server
+    image: ${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/chardb:${SL_TAG:-latest}
+    depends_on: { <<: *data_ready }
+    networks: { sl: { ipv4_address: "${SL_NET:-172.30}.0.30" } }
+
+  gateway:                      # 网关：客户端 2000，zone 2001。启动时和之后定时从配置站取 serverinfo / serverconfig / 公告
+    <<: *server
+    image: ${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/gateway:${SL_TAG:-latest}
+    command: ["/dbaddr:${SL_NET:-172.30}.0.30", "/mask:none"]
+    environment: { <<: *env, SL_WAIT_TCP: "${SL_NET:-172.30}.0.10:8081" }     # 等配置站（admin）就绪再启动：serverinfo 只在启动时取一次
+    depends_on: { <<: *data_ready, chardb: { condition: service_started }, admin: { condition: service_started } }
+    networks: { sl: { ipv4_address: "${SL_NET:-172.30}.0.20" } }
+
+  guild:                        # 公会，3200
+    <<: *server
+    image: ${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/guild:${SL_TAG:-latest}
+    depends_on: { <<: *data_ready, chardb: { condition: service_started } }
+    networks: { sl: { ipv4_address: "${SL_NET:-172.30}.0.32" } }
+
+  log:                          # 日志，2600
+    <<: *server
+    image: ${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/log:${SL_TAG:-latest}
+    depends_on: { <<: *data_ready }
+    networks: { sl: { ipv4_address: "${SL_NET:-172.30}.0.26" } }
+
+  message:                      # 消息，2003
+    <<: *server
+    image: ${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/message:${SL_TAG:-latest}
+    environment: { <<: *env, SL_WAIT_TCP: "${SL_NET:-172.30}.0.10:8081" }     # 等配置站（admin）就绪再启动：serverinfo 只在启动时取一次
+    depends_on: { <<: *data_ready, chardb: { condition: service_started }, admin: { condition: service_started } }
+    networks: { sl: { ipv4_address: "${SL_NET:-172.30}.0.23" } }
+
+  # ---------- 地图：一个容器，里面每张开着的地图一个 zone 进程（由监督程序 slsup 起停） ----------
+  zone:
+    <<: *server
+    image: ${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/zone:${SL_TAG:-latest}
+    depends_on: { <<: *data_ready, chardb: { condition: service_started }, gateway: { condition: service_started }, guild: { condition: service_started }, log: { condition: service_started }, message: { condition: service_started } }
+    networks: { sl: { ipv4_address: "${SL_NET:-172.30}.0.40" } }
+    stop_grace_period: 50s      # slsup 给每个子进程 40 秒走优雅关闭
+    environment:
+      <<: *env
+      # 每个 zone 进程的命令行 = SL_ARGS（五个后端的地址）+ SL_ARGS_FILE（管理台写的，目前只有 GM 开关的 /nocheckip）+ 单元自己的参数
+      SL_ARGS: "/dbaddr:${SL_NET:-172.30}.0.30 /gateaddr:${SL_NET:-172.30}.0.20 /g_guildAddr:${SL_NET:-172.30}.0.32 /g_logAddr:${SL_NET:-172.30}.0.26 /g_messageAddr:${SL_NET:-172.30}.0.23"
+      SL_ARGS_FILE: /data/admin/zone.args
+      # 单元表：名字 控制口 参数。zone* = 一族：开关文件 admin/on/zone<地图号>，控制口 17000+地图号，参数里的 * 换成地图号
+      SL_UNITS: "zone* 17000 /zone:*"
+
+  # ---------- 小游戏：一个容器，一种游戏一个进程。默认都不开 ----------
+  minigame:
+    <<: *server
+    image: ${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/minigame:${SL_TAG:-latest}
+    depends_on: { <<: *data_ready, admin: { condition: service_started } }
+    networks: { sl: { ipv4_address: "${SL_NET:-172.30}.0.60" } }
+    stop_grace_period: 50s
+    environment:
+      <<: *env
+      SL_UNITS: |
+        minigame-slmon 17962 /ip:${SL_NET:-172.30}.0.60 /port:6962 /SrvName:SLMON /GameType:2 /resource:.
+        minigame-typing 17964 /ip:${SL_NET:-172.30}.0.60 /port:6964 /SrvName:TYPING /GameType:4 /resource:.
+        minigame-speed 17965 /ip:${SL_NET:-172.30}.0.60 /port:6965 /SrvName:SPEED /GameType:5 /resource:.
+        minigame-flipcard 17966 /ip:${SL_NET:-172.30}.0.60 /port:6966 /SrvName:FLIPCARD /GameType:6 /resource:.
+        minigame-hitmark 17967 /ip:${SL_NET:-172.30}.0.60 /port:6967 /SrvName:HITMARK /GameType:7 /resource:.
+
+  # ---------- 三个“跑一下就退出”的容器（docker compose ps -a 里是 Exited (0)，正常） ----------
+  # 纯数据镜像（serverdata、assets）里没有可执行文件（所以不分 x64 / arm64）。它们的容器要的是副作用：引擎在容器启动时，把镜像里那个目录的内容
+  # 填进挂在同一位置的**空**具名卷（卷非空就不填——所以已有的存档不会被覆盖）。容器总得运行点什么，就借一个本机架构的小程序 /slinit/slinit：
+  # init 容器用 admin 镜像（里面带着它），同样靠“空卷由镜像内容填充”把它放进具名卷 slinit，另两个容器只读挂这个卷。
+  init:
+    image: ${SL_INIT_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/admin:${SL_TAG:-latest}}        # 任何带 /slinit/slinit 的镜像都行（web 镜像也带）
+    pull_policy: ${SL_PULL_POLICY:-missing}
+    entrypoint: ["/slinit/slinit"]
+    restart: "no"
+    network_mode: none
+    logging: *logging
+    volumes:
+      - slinit:/slinit
+
+  # 服务端初始数据（使用它即表示你承诺自己拥有原版游戏资源包）。SL_DATA 没设时把 /data 填进具名卷 data；
+  # 然后 slinit own：服务端不是以 1000:1000 运行（SL_UID / SL_GID）时把卷的属主改过去。SL_DATA 是宿主机目录时两件事都不做，原样退出。
+  serverdata:
+    image: ${SL_SERVERDATA_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/serverdata:latest}
+    pull_policy: ${SL_PULL_POLICY:-missing}
+    entrypoint: ["/slinit/slinit"]
+    command: ["own", "${SL_UID:-1000}", "${SL_GID:-1000}", "/data", "${SL_DATA:-data}"]
+    restart: "no"
+    network_mode: none
+    depends_on: { init: { condition: service_completed_successfully } }
+    logging: *logging
+    volumes:
+      - slinit:/slinit:ro
+      - ${SL_DATA:-data}:/data
+
+  # 原版客户端素材（使用它即表示你承诺自己拥有原版游戏资源包）：把 /client 填进具名卷 client，web 把这个卷只读挂在 /web/client。
+  # 素材镜像更新后刷新：docker compose rm -sf web assets && docker volume rm <项目名>_client && docker compose up -d
+  assets:
+    image: ${SL_ASSETS_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/assets:latest}
+    pull_policy: ${SL_PULL_POLICY:-missing}
+    entrypoint: ["/slinit/slinit"]
+    restart: "no"
+    network_mode: none
+    depends_on: { init: { condition: service_completed_successfully } }
+    logging: *logging
+    volumes:
+      - slinit:/slinit:ro
+      - client:/client
+
+  # ---------- 网页客户端 ----------
+  web:
+    image: ${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/web:${SL_TAG:-latest}
+    restart: unless-stopped
+    pull_policy: ${SL_PULL_POLICY:-missing}
+    networks: { sl: { ipv4_address: "${SL_NET:-172.30}.0.80" } }
+    logging: *logging
+    ports:
+      - "${SL_WEB_PUBLISH:-127.0.0.1}:${SL_WEB_HOSTPORT:-18000}:8123"
+    depends_on: { assets: { condition: service_completed_successfully } }
+    volumes:
+      - ${SL_CLIENT:-client}:/web/client:ro   # 原版素材：默认是 assets 填好的具名卷 client
+      - weblog:/log                         # 页面回传的日志 client.log
+    environment:
+      SL_REMOTE_FROM: "${SL_NET:-172.30}.0.10:8081"                                       # 远程联机：每次建游戏连接前问 admin“连本机还是连远程主机”
+      SL_NET_MAP: "127.0.0.1:2000=${SL_NET:-172.30}.0.20"                   # 客户端启动参数里的网关地址（/gwip:127.0.0.1）→ 网关容器
+      SL_NET_ALLOW: "${SL_NET:-172.30}.0.40/32:6000-6999,${SL_NET:-172.30}.0.60/32:6000-6999"       # 网关告诉客户端的 zone 地址、zone 告诉客户端的小游戏地址：这两个容器的 6000–6999 口
+
+  # ---------- admin：玩家门户 8080、管理台 8082、配置站 8081（只在容器网络里）、联机隧道 8090 ----------
+  admin:
+    image: ${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/admin:${SL_TAG:-latest}
+    restart: unless-stopped
+    pull_policy: ${SL_PULL_POLICY:-missing}
+    user: "${SL_UID:-1000}:${SL_GID:-1000}"
+    depends_on: { <<: *data_ready }
+    networks: { sl: { ipv4_address: "${SL_NET:-172.30}.0.10" } }
+    logging: *logging
+    ports:
+      - "127.0.0.1:${SL_PORTAL_HOSTPORT:-18080}:8080"
+      - "${SL_PUBLISH:-127.0.0.1}:${SL_TUNNEL_HOSTPORT:-18090}:8090"       # 联机隧道口：唯一可以对外开放的口
+      - "127.0.0.1:${SL_ADMIN_HOSTPORT:-18082}:8082"
+    volumes:
+      - ${SL_DATA:-data}:/data          # 账号库 sldb.sqlite、角色库 Character（只读用）、config-site/（公告等）、admin/（开关文件、zone.args、各子进程的输出）
+      # admin.conf（有哪些服务、“高级”页的按钮）已经在镜像里
+    environment:
+      SL_ADMIN_AUTH: "${SL_ADMIN_AUTH:-}"
+      SL_ADMIN_ZONE_IP: "${SL_NET:-172.30}.0.40"          # 配置站 serverinfo 里每张地图的地址 = zone 容器
+      SL_ADMIN_GAME_URL: "${SL_GAME_URL:-http://127.0.0.1:${SL_WEB_HOSTPORT:-18000}/}"
+      SL_ADMIN_DEFAULT_ON: "${SL_DEFAULT_ON:-zone101 zone102 zone103 zone201}"     # 第一次启动（数据卷里还没有 admin/on/）时默认开的地图；之后以管理台“开关”页为准
+      SL_ADMIN_PIN: "${SL_PIN:-}"                              # 联机 PIN（6 位数字）；不设 = 每次启动随机生成，显示在管理台“联机”页
+      SL_ADMIN_TUNNEL_HOSTPORT: "${SL_TUNNEL_HOSTPORT:-18090}"     # 这两项只用来在管理台“联机”页上提示“把哪个地址端口告诉对方”
+      SL_ADMIN_TUNNEL_PUBLISH: "${SL_PUBLISH:-127.0.0.1}"
+      # 联机隧道（别人加入这台主机）能通到哪里：除了主机的门户（隧道里的 PORTAL），：和 web 的放行规则一样——网关的客户端口、zone 和小游戏两个容器的 6000–6999
+      SL_ADMIN_JOIN_MAP: "127.0.0.1:2000=${SL_NET:-172.30}.0.20"
+      SL_ADMIN_JOIN_ALLOW: "${SL_NET:-172.30}.0.40/32:6000-6999,${SL_NET:-172.30}.0.60/32:6000-6999"
+      TZ: "${SL_TZ:-CST-8}"
+
+networks:
+  sl:
+    ipam:
+      config:
+        - subnet: ${SL_NET:-172.30}.0.0/16
+
+volumes:
+  data:       # 服务端数据（存档）。docker compose down 不会删它；down -v 会
+  weblog:
+  client:
+  slinit:
