@@ -1,6 +1,6 @@
 # Shining Lore 网页版：一个文件起一整套（浏览器版客户端 + 7 个服务端 + 管理台），不需要别的文件，也不需要 .env。
 #
-#   docker compose up -d          第一次会从 docker.cnb.cool/shininglore-web/poc 拉 11 个镜像（约 300 MB），然后起来
+#   docker compose up -d          第一次会从 docker.cnb.cool/shininglore-web/poc 拉 11 个镜像（约 500 MB，含全量 2x 高清素材），然后起来
 #
 # **拉取或使用其中的 assets、serverdata 两个镜像（原版客户端素材、服务端初始数据）即表示你承诺自己拥有原版游戏资源包；否则请不要下载。**
 #
@@ -18,7 +18,7 @@
 # 存档在具名卷 slweb_data 里。docker compose down、up -d、docker compose pull 换新版都不会动它；
 # 只有 docker compose down -v 或 docker volume rm 会把它删掉——别顺手加 -v。
 # 备份：docker compose stop && docker compose start admin && docker cp slweb-admin-1:/data ./sl-backup && docker compose start
-# 更新到新版：docker compose pull && docker compose up -d
+# 更新到新版：docker compose pull && docker compose up -d（会自动增量同步最新客户端素材，不动存档卷 slweb_data）
 # docker compose ps -a 里 init、serverdata、assets 三个容器是 Exited (0)：正常，它们只在启动时跑一下，把初始数据和素材放进卷里。
 #
 # 内存：默认开 4 张地图时整套约 150 MB（x64 实测，不含 docker 自身）；每多开一张地图约 +33 MB，五种小游戏全开约 +70 MB。
@@ -137,14 +137,16 @@ services:
   # 填进挂在同一位置的**空**具名卷（卷非空就不填——所以已有的存档不会被覆盖）。容器总得运行点什么，就借一个本机架构的小程序 /slinit/slinit：
   # init 容器用 admin 镜像（里面带着它），同样靠“空卷由镜像内容填充”把它放进具名卷 slinit，另两个容器只读挂这个卷。
   init:
-    image: ${SL_INIT_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/admin:${SL_TAG:-latest}}        # 任何带 /slinit/slinit 的镜像都行（web 镜像也带）
+    image: ${SL_INIT_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/web:${SL_TAG:-latest}}        # 任何带 /slinit/slinit 的镜像都行（web 镜像自带最新增量同步版）
+    user: "0:0"
     pull_policy: ${SL_PULL_POLICY:-missing}
     entrypoint: ["/slinit/slinit"]
+    command: ["sync", "/slinit", "/dst"]
     restart: "no"
     network_mode: none
     logging: *logging
     volumes:
-      - slinit:/slinit
+      - slinit:/dst
 
   # 服务端初始数据（使用它即表示你承诺自己拥有原版游戏资源包）。SL_DATA 没设时把 /data 填进具名卷 data；
   # 然后 slinit own：服务端不是以 1000:1000 运行（SL_UID / SL_GID）时把卷的属主改过去。SL_DATA 是宿主机目录时两件事都不做，原样退出。
@@ -161,19 +163,20 @@ services:
       - slinit:/slinit:ro
       - ${SL_DATA:-data}:/data
 
-  # 原版客户端素材（使用它即表示你承诺自己拥有原版游戏资源包）：把 /client 填进具名卷 client，web 把这个卷只读挂在 /web/client。
-  # 素材镜像更新后刷新：docker compose rm -sf web assets && docker volume rm <项目名>_client && docker compose up -d
+  # 客户端 2x 高清素材（使用它即表示你承诺自己拥有原版游戏资源包）：由 slinit sync 把镜像里的 /client 增量同步到具名卷 client，web 只读挂在 /web/client。
+  # 镜像更新后只需常规 docker compose pull && docker compose up -d 即自动同步最新素材，无需手动删卷。
   assets:
     image: ${SL_ASSETS_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/assets:latest}
     pull_policy: ${SL_PULL_POLICY:-missing}
     entrypoint: ["/slinit/slinit"]
+    command: ["sync", "/client", "/dst"]
     restart: "no"
     network_mode: none
     depends_on: { init: { condition: service_completed_successfully } }
     logging: *logging
     volumes:
       - slinit:/slinit:ro
-      - client:/client
+      - client:/dst
 
   # ---------- 网页客户端 ----------
   web:

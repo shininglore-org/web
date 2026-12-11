@@ -10,7 +10,7 @@
 
 - 一台装了 Docker（带 `docker compose`，即 Compose v2）的电脑或服务器：Windows / macOS 用 Docker Desktop，Linux 装 docker 和 compose 插件即可。
   x64 和 arm64（包括 Apple 芯片的 Mac）都可以，镜像会自动选对的那一种。
-- 内存 1 GB 就够（默认开 4 张地图时整套约占 150 MB），磁盘约 1 GB。
+- 内存 1 GB 就够（默认开 4 张地图时整套约占 150 MB），磁盘约 1.5 GB（含全量 2x 高清客户端素材）。
 - 新版的 Chrome 或 Edge 浏览器（游戏页要用到比较新的浏览器功能，Safari、Firefox 暂时不行）。
 
 ## 三步开始
@@ -28,7 +28,7 @@ curl -LO https://raw.githubusercontent.com/shininglore-org/web/main/docker-compo
 docker compose up -d
 ```
 
-第一次会下载镜像（约 300 MB），之后十几秒就起来了。用 `docker compose ps -a` 看状态：9 个容器在运行；
+第一次会下载镜像（约 500 MB，含全量 2x 高清客户端素材），之后十几秒就起来了。用 `docker compose ps -a` 看状态：9 个容器在运行；
 另外 `init`、`serverdata`、`assets` 三个显示 `Exited (0)` 是正常的，它们只在启动时跑一下。
 
 **3. 打开管理台的首页**
@@ -93,9 +93,11 @@ ssh -L 18000:127.0.0.1:18000 -L 18080:127.0.0.1:18080 -L 18082:127.0.0.1:18082 �
 ```sh
 docker compose stop                              # 停（存档会保存）
 docker compose up -d                             # 再起来
-docker compose pull && docker compose up -d      # 更新到新版
+docker compose pull && docker compose up -d      # 更新到新版（会自动同步最新客户端素材，不影响存档）
 docker compose logs -f zone                      # 看某个服务的日志
 ```
+
+> **从旧版 `docker-compose.yml` 升级提示**：先重新下载本仓库最新的 `docker-compose.yml` 覆盖本地文件，再执行 `docker compose pull && docker compose up -d`，新编排会自动把 `slweb_client` 卷增量同步为新版 2x 高清素材，无需手动删卷。
 
 存档（账号、角色、公会等）在名叫 `slweb_data` 的数据卷里，停止、重启、更新都不会动它。
 **只有 `docker compose down -v` 会把存档删掉，别顺手加 `-v`。**
@@ -111,7 +113,7 @@ docker compose start
 ## 常见问题
 
 - **管理台要用户名口令**：用户名 `admin`，口令看 `docker compose logs admin | grep 口令`；重启后会变，想固定见上面的 `SL_ADMIN_AUTH`。
-- **游戏页打不开或一直黑屏**：确认用的是新版 Chrome / Edge；第一次打开要下载两百多 MB 的素材，等它加载完。
+- **游戏页打不开或一直黑屏**：确认用的是新版 Chrome / Edge；第一次打开会按需下载并缓存 2x 高清素材，稍等片刻即可加载完成。
 - **登录后进不去游戏**：角色所在的地图没开。到管理台“开关”页把那张图打开（默认只开 101、102、103、201 四张）。
 - **GM 命令不生效**：要同时满足两条——管理台“账号”页把账号设成 GM（之后重新登录游戏），“开关”页里允许 GM 命令。命令末尾还要带当天的星期码，例如 `//ci 163555 thr`。
 - **端口被占用**：在 `.env` 里改 `SL_WEB_HOSTPORT`、`SL_PORTAL_HOSTPORT`、`SL_ADMIN_HOSTPORT`、`SL_TUNNEL_HOSTPORT`。
