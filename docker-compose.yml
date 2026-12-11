@@ -133,12 +133,13 @@ services:
         minigame-hitmark 17967 /ip:${SL_NET:-172.30}.0.60 /port:6967 /SrvName:HITMARK /GameType:7 /resource:.
 
   # ---------- 三个“跑一下就退出”的容器（docker compose ps -a 里是 Exited (0)，正常） ----------
-  # 纯数据镜像（serverdata、assets）里没有可执行文件（所以不分 x64 / arm64）。它们的容器要的是副作用：引擎在容器启动时，把镜像里那个目录的内容
-  # 填进挂在同一位置的**空**具名卷（卷非空就不填——所以已有的存档不会被覆盖）。容器总得运行点什么，就借一个本机架构的小程序 /slinit/slinit：
-  # init 容器用 admin 镜像（里面带着它），同样靠“空卷由镜像内容填充”把它放进具名卷 slinit，另两个容器只读挂这个卷。
+  # 纯数据镜像（serverdata、assets）里没有可执行文件（所以不分 x64 / arm64），它们的容器借一个本机架构的小程序 /slinit/slinit 当入口，经具名卷 slinit 借：
+  #   init        用自己镜像里的 slinit 把 /slinit 同步进卷 slinit（卷里留着旧版的也会换成新的），另两个容器只读挂这个卷；
+  #   serverdata  存档：靠引擎“空的具名卷第一次被挂载时用镜像里同一位置的内容填充”把 /data 填进卷 data（卷非空就不填——已有的存档不会被覆盖），slinit 只管属主；
+  #   assets      素材：slinit sync 让卷 client 和镜像里的 /client 保持一致，素材镜像更新后卷跟着更新。
   init:
-    image: ${SL_INIT_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/web:${SL_TAG:-latest}}        # 任何带 /slinit/slinit 的镜像都行（web 镜像自带最新增量同步版）
-    user: "0:0"
+    image: ${SL_INIT_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/admin:${SL_TAG:-latest}}        # 任何带 /slinit/slinit（认识 sync 的版本）的镜像都行，web 镜像也带
+    user: "0:0"                                    # 镜像默认以 1000:1000 运行，往卷里写要 root
     pull_policy: ${SL_PULL_POLICY:-missing}
     entrypoint: ["/slinit/slinit"]
     command: ["sync", "/slinit", "/dst"]
@@ -163,8 +164,8 @@ services:
       - slinit:/slinit:ro
       - ${SL_DATA:-data}:/data
 
-  # 客户端 2x 高清素材（使用它即表示你承诺自己拥有原版游戏资源包）：由 slinit sync 把镜像里的 /client 增量同步到具名卷 client，web 只读挂在 /web/client。
-  # 镜像更新后只需常规 docker compose pull && docker compose up -d 即自动同步最新素材，无需手动删卷。
+  # 客户端素材（使用它即表示你承诺自己拥有原版游戏资源包）：slinit sync 把镜像里的 /client 同步到具名卷 client，web 把这个卷只读挂在 /web/client。
+  # 素材镜像更新后 docker compose pull && docker compose up -d 即可，卷会跟着更新，不用删卷。
   assets:
     image: ${SL_ASSETS_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/assets:latest}
     pull_policy: ${SL_PULL_POLICY:-missing}
