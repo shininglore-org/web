@@ -29,6 +29,8 @@
 #   SL_PIN          联机 PIN，固定成 6 位数字
 #   SL_PUBLISH      联机口绑在哪个地址上，默认 127.0.0.1（别的机器连不进来）。要让朋友加入这台主机：设 0.0.0.0，并在防火墙 / 路由器上放行 18090。
 #                   对外只需要、也只应该开放联机口；游戏、门户、管理台三个口不要对外
+#   SL_ASSETS       用哪一份素材：assets（默认，原版 2x 高清素材）或 assets-remix（重制版：14 首重制背景音乐 + 高清贴图包，新光影默认打开；另拉约 500 MB）。
+#                   改完再 docker compose up -d 即可，来回切都行，存档不受影响；浏览器里网址加 ?look=0 可以关掉新光影
 #   SL_WEB_HOSTPORT / SL_PORTAL_HOSTPORT / SL_ADMIN_HOSTPORT / SL_TUNNEL_HOSTPORT   四个端口，默认 18000 / 18080 / 18082 / 18090，和别的程序冲突时改
 #   SL_DEFAULT_ON   第一次启动时默认开哪几张地图，默认 "zone101 zone102 zone103 zone201"（只在数据卷还是空的那一次起作用，之后以管理台“开关”页为准）
 #   SL_NET          容器网络的前两段，默认 172.30（网段 172.30.0.0/16），和机器上已有的网段冲突时改
@@ -166,8 +168,9 @@ services:
 
   # 客户端素材（使用它即表示你承诺自己拥有原版游戏资源包）：slinit sync 把镜像里的 /client 同步到具名卷 client，web 把这个卷只读挂在 /web/client。
   # 素材镜像更新后 docker compose pull && docker compose up -d 即可，卷会跟着更新，不用删卷。
+  # SL_ASSETS=assets-remix：改用重制版素材镜像（重制背景音乐 + 高清贴图包）；去掉或写 assets 换回原版。同一个卷，slinit sync 负责把它变成选中的那一份。
   assets:
-    image: ${SL_ASSETS_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/assets:latest}
+    image: ${SL_ASSETS_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/${SL_ASSETS:-assets}:latest}
     pull_policy: ${SL_PULL_POLICY:-missing}
     entrypoint: ["/slinit/slinit"]
     command: ["sync", "/client", "/dst"]
