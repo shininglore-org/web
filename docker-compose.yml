@@ -1,8 +1,8 @@
 # Shining Lore 网页版：一个文件起一整套（浏览器版客户端 + 7 个服务端 + 管理台），不需要别的文件，也不需要 .env。
 #
-#   docker compose up -d          第一次会从 docker.cnb.cool/shininglore-web/poc 拉 11 个镜像（约 500 MB，含全量 2x 高清素材），然后起来
+#   docker compose up -d          第一次会从 docker.cnb.cool/shininglore-web/poc 拉 11 个镜像（约 560 MB，含重制版素材：重制背景音乐 + 高清贴图包），然后起来
 #
-# **拉取或使用其中的 assets、serverdata 两个镜像（原版客户端素材、服务端初始数据）即表示你承诺自己拥有原版游戏资源包；否则请不要下载。**
+# **拉取或使用其中的 assets-remix / assets、serverdata 镜像（客户端素材、服务端初始数据）即表示你承诺自己拥有原版游戏资源包；否则请不要下载。**
 #
 # 起来之后（都只有本机能打开）：
 #   游戏      http://127.0.0.1:18000/      要用新版 Chrome 或 Edge
@@ -29,7 +29,7 @@
 #   SL_PIN          联机 PIN，固定成 6 位数字
 #   SL_PUBLISH      联机口绑在哪个地址上，默认 127.0.0.1（别的机器连不进来）。要让朋友加入这台主机：设 0.0.0.0，并在防火墙 / 路由器上放行 18090。
 #                   对外只需要、也只应该开放联机口；游戏、门户、管理台三个口不要对外
-#   SL_ASSETS       用哪一份素材：assets（默认，原版 2x 高清素材）或 assets-remix（重制版：14 首重制背景音乐 + 高清贴图包，新光影默认打开；另拉约 500 MB）。
+#   SL_ASSETS       用哪一份素材：assets-remix（默认，重制版：14 首重制背景音乐 + 高清贴图包，新光影默认打开）或 assets（原版 2x 高清素材；另拉约 460 MB）。
 #                   改完再 docker compose up -d 即可，来回切都行，存档不受影响；浏览器里网址加 ?look=0 可以关掉新光影
 #   SL_WEB_HOSTPORT / SL_PORTAL_HOSTPORT / SL_ADMIN_HOSTPORT / SL_TUNNEL_HOSTPORT   四个端口，默认 18000 / 18080 / 18082 / 18090，和别的程序冲突时改
 #   SL_DEFAULT_ON   第一次启动时默认开哪几张地图，默认 "zone101 zone102 zone103 zone201"（只在数据卷还是空的那一次起作用，之后以管理台“开关”页为准）
@@ -168,9 +168,9 @@ services:
 
   # 客户端素材（使用它即表示你承诺自己拥有原版游戏资源包）：slinit sync 把镜像里的 /client 同步到具名卷 client，web 把这个卷只读挂在 /web/client。
   # 素材镜像更新后 docker compose pull && docker compose up -d 即可，卷会跟着更新，不用删卷。
-  # SL_ASSETS=assets-remix：改用重制版素材镜像（重制背景音乐 + 高清贴图包）；去掉或写 assets 换回原版。同一个卷，slinit sync 负责把它变成选中的那一份。
+  # SL_ASSETS=assets：改用原版素材镜像；去掉或写 assets-remix 用回重制版（重制背景音乐 + 高清贴图包）。同一个卷，slinit sync 负责把它变成选中的那一份。
   assets:
-    image: ${SL_ASSETS_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/${SL_ASSETS:-assets}:latest}
+    image: ${SL_ASSETS_IMAGE:-${SL_REGISTRY:-docker.cnb.cool/shininglore-web/poc}/${SL_ASSETS:-assets-remix}:latest}
     pull_policy: ${SL_PULL_POLICY:-missing}
     entrypoint: ["/slinit/slinit"]
     command: ["sync", "/client", "/dst"]
@@ -193,7 +193,7 @@ services:
       - "${SL_WEB_PUBLISH:-127.0.0.1}:${SL_WEB_HOSTPORT:-18000}:8123"
     depends_on: { assets: { condition: service_completed_successfully } }
     volumes:
-      - ${SL_CLIENT:-client}:/web/client:ro   # 原版素材：默认是 assets 填好的具名卷 client
+      - ${SL_CLIENT:-client}:/web/client:ro   # 客户端素材：默认是 assets-remix 填好的具名卷 client
       - weblog:/log                         # 页面回传的日志 client.log
     environment:
       SL_REMOTE_FROM: "${SL_NET:-172.30}.0.10:8081"                                       # 远程联机：每次建游戏连接前问 admin“连本机还是连远程主机”
