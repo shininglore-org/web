@@ -3,14 +3,14 @@
 在浏览器里玩的 Shining Lore Online（天使）。一条 `docker compose up -d` 起一整套：浏览器版客户端、7 个服务端、一个管理台。
 单机能玩，也能和朋友联机。
 
-> **使用前请确认：** 本项目的镜像里带有原版游戏的客户端素材和服务端初始数据（`assets`、`serverdata` 两个镜像）以及一份原版的游戏资料手册。
+> **使用前请确认：** 本项目的镜像里带有原版游戏的客户端素材和服务端初始数据（`assets-remix` / `assets`、`serverdata` 镜像）以及一份原版的游戏资料手册。
 > **拉取或使用这些镜像即表示你承诺自己拥有原版游戏资源包；否则请不要下载。**
 
 ## 需要什么
 
 - 一台装了 Docker（带 `docker compose`，即 Compose v2）的电脑或服务器：Windows / macOS 用 Docker Desktop，Linux 装 docker 和 compose 插件即可。
   x64 和 arm64（包括 Apple 芯片的 Mac）都可以，镜像会自动选对的那一种。
-- 内存 1 GB 就够（默认开 4 张地图时整套约占 150 MB），磁盘约 1.5 GB（含全量 2x 高清客户端素材）。
+- 内存 1 GB 就够（默认开 4 张地图时整套约占 150 MB），磁盘约 1.5 GB（含重制版客户端素材）。
 - 新版的 Chrome 或 Edge 浏览器（游戏页要用到比较新的浏览器功能，Safari、Firefox 暂时不行）。
 
 ## 三步开始
@@ -28,7 +28,7 @@ curl -LO https://raw.githubusercontent.com/shininglore-org/web/main/docker-compo
 docker compose up -d
 ```
 
-第一次会下载镜像（约 500 MB，含全量 2x 高清客户端素材），之后十几秒就起来了。用 `docker compose ps -a` 看状态：9 个容器在运行；
+第一次会下载镜像（约 560 MB，含重制版客户端素材：重制背景音乐 + 高清贴图包），之后十几秒就起来了。用 `docker compose ps -a` 看状态：9 个容器在运行；
 另外 `init`、`serverdata`、`assets` 三个显示 `Exited (0)` 是正常的，它们只在启动时跑一下。
 
 **3. 打开管理台的首页**
@@ -68,19 +68,21 @@ SL_PUBLISH=0.0.0.0
 
 端口和别的程序冲突、想用自己的原版服务端数据等其它设置，见 `docker-compose.yml` 文件开头的说明。
 
-## 重制版：新音乐 + 新画面（可选）
+## 重制版与原版素材切换
 
-默认是原版的声音和画面。想换成重制版，在 `.env` 里加一行，然后 `docker compose up -d`（会另外下载约 500 MB）：
-
-```sh
-SL_ASSETS=assets-remix
-```
+默认使用的是重制版（`assets-remix`，新音乐 + 新画面）：
 
 - **音乐**：14 首背景音乐（主城、原野、地牢、商店……）换成忠于原曲的重新编曲。
 - **画面**：草地从一张平面贴图变成一丛丛随风摆动的叶片和野花；池塘和湖有了透明见底的水；地图边缘之外是海和崖壁；树、灌木、岩石、桌椅、建筑的贴图换成高清重绘；
   加上真实的影子和时段光照。页面下面的下拉框可以随时切换时段或关掉；网址后面加 `?look=0` 则一直用原版画面。
 
-去掉这一行（或写 `SL_ASSETS=assets`）再 `docker compose up -d` 就换回原版。来回切都行，存档不受影响。
+如需改成原版（2x 高清素材与原版音乐），在 `docker-compose.yml` 旁边的 `.env` 里加一行，然后执行 `docker compose up -d`（会另外下载约 460 MB）：
+
+```sh
+SL_ASSETS=assets
+```
+
+去掉这一行（或写 `SL_ASSETS=assets-remix`）再执行 `docker compose up -d` 就换回重制版。来回切都行，存档不受影响。
 
 ## 装在远程服务器上
 
@@ -111,7 +113,7 @@ docker compose pull && docker compose up -d      # 更新到新版（会自动�
 docker compose logs -f zone                      # 看某个服务的日志
 ```
 
-> **从旧版 `docker-compose.yml` 升级提示**：先重新下载本仓库最新的 `docker-compose.yml` 覆盖本地文件，再执行 `docker compose pull && docker compose up -d`，新编排会自动把 `slweb_client` 卷增量同步为新版 2x 高清素材，无需手动删卷。
+> **从旧版 `docker-compose.yml` 升级提示**：先重新下载本仓库最新的 `docker-compose.yml` 覆盖本地文件，再执行 `docker compose pull && docker compose up -d`，新编排会自动把 `slweb_client` 卷增量同步为最新客户端素材，无需手动删卷。
 
 存档（账号、角色、公会等）在名叫 `slweb_data` 的数据卷里，停止、重启、更新都不会动它。
 **只有 `docker compose down -v` 会把存档删掉，别顺手加 `-v`。**
@@ -127,7 +129,7 @@ docker compose start
 ## 常见问题
 
 - **管理台要用户名口令**：用户名 `admin`，口令看 `docker compose logs admin | grep 口令`；重启后会变，想固定见上面的 `SL_ADMIN_AUTH`。
-- **游戏页打不开或一直黑屏**：确认用的是新版 Chrome / Edge；第一次打开会按需下载并缓存 2x 高清素材，稍等片刻即可加载完成。
+- **游戏页打不开或一直黑屏**：确认用的是新版 Chrome / Edge；第一次打开会按需下载并缓存客户端素材，稍等片刻即可加载完成。
 - **登录后进不去游戏**：角色所在的地图没开。到管理台“开关”页把那张图打开（默认只开 101、102、103、201 四张）。
 - **GM 命令不生效**：要同时满足两条——管理台“账号”页把账号设成 GM（之后重新登录游戏），“开关”页里允许 GM 命令。命令末尾还要带当天的星期码，例如 `//ci 163555 thr`。
 - **端口被占用**：在 `.env` 里改 `SL_WEB_HOSTPORT`、`SL_PORTAL_HOSTPORT`、`SL_ADMIN_HOSTPORT`、`SL_TUNNEL_HOSTPORT`。
